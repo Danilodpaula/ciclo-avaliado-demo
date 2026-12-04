@@ -68,7 +68,7 @@ def gerar(tela, feedback, passo=1):
 
 # Grafo: estado -> estados permitidos a seguir.
 TRANSICOES = {
-    "PLANEJAR": {"GERAR"},
+    "PLANEJAR": {"GERAR", "PARADA_ORCAMENTO"},  # orçamento < 1 tentativa: nem começa
     "GERAR": {"AVALIAR"},
     "AVALIAR": {"APROVADO", "REVISAR", "PARADA_LIMITE", "PARADA_ORCAMENTO", "PARADA_SEM_PROGRESSO"},
     "REVISAR": {"GERAR"},
@@ -81,10 +81,10 @@ class TransicaoInvalida(Exception):
 
 
 def executar(max_tentativas=8, orcamento=20, custo_tentativa=2, passo=1, rascunho=None, log=print):
-    if max_tentativas < 1 or orcamento < 0 or custo_tentativa <= 0:
+    if max_tentativas < 1 or orcamento < 0 or custo_tentativa <= 0 or passo < 0:
         raise ValueError("parâmetros inválidos")
     estado, tela, gasto, tentativa = "PLANEJAR", dict(rascunho or RASCUNHO_INICIAL), 0, 0
-    feedback, historico, mudou = [], [], True
+    feedback, historico, mudou, nota = [], [], True, None
 
     def ir(novo):
         nonlocal estado
@@ -95,8 +95,11 @@ def executar(max_tentativas=8, orcamento=20, custo_tentativa=2, passo=1, rascunh
 
     historico.append(estado)
     log(f"PLANEJAR: {len(CRITERIOS)} critérios fixados, nota mínima {NOTA_MINIMA}/7")
-    ir("GERAR")
-    while True:
+    if custo_tentativa > orcamento:
+        ir("PARADA_ORCAMENTO")  # para ANTES de GERAR: zero tentativas, gasto zero
+    else:
+        ir("GERAR")
+    while estado == "GERAR":
         tentativa += 1
         gasto += custo_tentativa
         if tentativa > 1:
@@ -151,6 +154,19 @@ class Testes(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.rodar(max_tentativas=0)
 
+    def test_orcamento_zero_para_antes_de_gerar(self):
+        for orc in (0, 1):  # abaixo do custo da 1ª tentativa (2)
+            r = self.rodar(orcamento=orc)
+            self.assertEqual(r["estado"], "PARADA_ORCAMENTO")
+            self.assertEqual((r["tentativas"], r["gasto"]), (0, 0))
+            self.assertEqual(r["historico"], ["PLANEJAR", "PARADA_ORCAMENTO"])
+
+    def test_passo_negativo_rejeitado_e_zero_preservado(self):
+        with self.assertRaises(ValueError):
+            self.rodar(passo=-1)
+        self.assertEqual(self.rodar(passo=0)["estado"], "PARADA_SEM_PROGRESSO")
+        self.assertEqual(main(["--passo", "-1"]), 2)
+
     def test_transicao_fora_do_grafo(self):
         self.assertNotIn("APROVADO", TRANSICOES["GERAR"])
 
@@ -160,7 +176,7 @@ def main(argv=None):
     p.add_argument("--max-tentativas", type=int, default=8)
     p.add_argument("--orcamento", type=int, default=20, help="unidades fictícias de custo")
     p.add_argument("--custo", type=int, default=2, help="custo por tentativa")
-    p.add_argument("--passo", type=int, default=1, help="falhas corrigidas por tentativa")
+    p.add_argument("--passo", type=int, default=1, help="falhas corrigidas por tentativa (>= 0)")
     p.add_argument("--self-test", action="store_true")
     a = p.parse_args(argv)
     if a.self_test:
